@@ -21,20 +21,12 @@ echo ""
 # Create backup directory
 mkdir -p "$BACKUP_DIR"
 
-# Check if Notes database exists
-NOTES_DB="$HOME/Library/Group Containers/group.com.apple.notes/NoteStore.sqlite"
-
-if [ -f "$NOTES_DB" ]; then
-    echo -e "${GREEN}✓ Found Notes database${NC}"
-    
-    # Copy the entire Notes database
-    echo "Copying Notes database..."
-    cp -R "$HOME/Library/Group Containers/group.com.apple.notes/" "$BACKUP_DIR/notes_database/"
-    echo -e "${GREEN}✓ Database copied${NC}"
-else
-    echo -e "${YELLOW}⚠ Notes database not found at expected location${NC}"
-    echo "Trying alternative method..."
-fi
+# Note: Skipping database copy as it requires Full Disk Access permission
+# The AppleScript method below will export all notes content without special permissions
+echo -e "${YELLOW}ℹ Database backup skipped (requires Full Disk Access)${NC}"
+echo -e "${YELLOW}  To enable: System Settings > Privacy & Security > Full Disk Access > Add Terminal${NC}"
+echo "Proceeding with AppleScript export (no special permissions needed)..."
+echo ""
 
 # Create individual notes directory
 mkdir -p "$BACKUP_DIR/individual_notes"
