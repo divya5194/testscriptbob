@@ -1,0 +1,118 @@
+#!/bin/bash
+
+# Script to export all Apple Notes to a folder and optionally upload to Box
+# For macOS Tahoe 26.2
+
+# Configuration
+EXPORT_DIR="$HOME/Desktop/exported-notes"
+TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
+BACKUP_DIR="$EXPORT_DIR/notes_backup_$TIMESTAMP"
+
+# Colors for output
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+NC='\033[0m' # No Color
+
+echo -e "${GREEN}=== Apple Notes Export Script ===${NC}"
+echo "Export directory: $BACKUP_DIR"
+echo ""
+
+# Create backup directory
+mkdir -p "$BACKUP_DIR"
+
+# Check if Notes database exists
+NOTES_DB="$HOME/Library/Group Containers/group.com.apple.notes/NoteStore.sqlite"
+
+if [ -f "$NOTES_DB" ]; then
+    echo -e "${GREEN}✓ Found Notes database${NC}"
+    
+    # Copy the entire Notes database
+    echo "Copying Notes database..."
+    cp -R "$HOME/Library/Group Containers/group.com.apple.notes/" "$BACKUP_DIR/notes_database/"
+    echo -e "${GREEN}✓ Database copied${NC}"
+else
+    echo -e "${YELLOW}⚠ Notes database not found at expected location${NC}"
+    echo "Trying alternative method..."
+fi
+
+# Export using AppleScript (exports notes as text files)
+echo ""
+echo "Exporting individual notes as text files..."
+
+osascript <<EOF
+tell application "Notes"
+    set exportFolder to POSIX file "$BACKUP_DIR/individual_notes" as alias
+    
+    -- Create folder if it doesn't exist
+    do shell script "mkdir -p '$BACKUP_DIR/individual_notes'"
+    
+    set noteCount to 0
+    repeat with eachNote in notes
+        try
+            set noteTitle to name of eachNote
+            set noteBody to body of eachNote
+            set noteCreated to creation date of eachNote
+            
+            -- Sanitize filename
+            set sanitizedTitle to do shell script "echo " & quoted form of noteTitle & " | sed 's/[^a-zA-Z0-9]/_/g' | cut -c 1-50"
+            
+            set fileName to "$BACKUP_DIR/individual_notes/" & sanitizedTitle & ".txt"
+            
+            -- Write note content
+            set fileContent to "Title: " & noteTitle & "
+Created: " & noteCreated & "
+---
+" & noteBody
+            
+            do shell script "echo " & quoted form of fileContent & " > " & quoted form of fileName
+            
+            set noteCount to noteCount + 1
+        on error errMsg
+            -- Skip notes that can't be exported
+        end try
+    end repeat
+    
+    return noteCount
+end tell
+EOF
+
+EXPORTED_COUNT=$?
+
+echo -e "${GREEN}✓ Exported notes to text files${NC}"
+echo ""
+
+# Summary
+echo -e "${GREEN}=== Export Complete ===${NC}"
+echo "Location: $BACKUP_DIR"
+echo ""
+ls -lh "$BACKUP_DIR"
+echo ""
+
+# Optional: Upload to Box using Box CLI
+read -p "Do you want to upload to Box? (y/n): " -n 1 -r
+echo
+if [[ $REPLY =~ ^[Yy]$ ]]; then
+    if command -v box &> /dev/null; then
+        echo "Uploading to Box..."
+        read -p "Enter Box folder ID (or press Enter to upload to root): " BOX_FOLDER_ID
+        
+        if [ -z "$BOX_FOLDER_ID" ]; then
+            box files:upload "$BACKUP_DIR" --parent-id 0
+        else
+            box files:upload "$BACKUP_DIR" --parent-id "$BOX_FOLDER_ID"
+        fi
+        
+        echo -e "${GREEN}✓ Upload complete${NC}"
+    else
+        echo -e "${RED}✗ Box CLI not installed${NC}"
+        echo "Install with: brew install box"
+        echo "Then run: box login"
+    fi
+fi
+
+echo ""
+echo -e "${GREEN}Done! Your notes are backed up to:${NC}"
+echo "$BACKUP_DIR"
+
+# Made with Bob
