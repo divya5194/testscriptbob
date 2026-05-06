@@ -18,6 +18,12 @@ echo -e "${GREEN}=== Apple Notes PDF Export Script ===${NC}"
 echo "Export directory: $BACKUP_DIR"
 echo ""
 
+# Check for automation permission
+echo -e "${YELLOW}⚠ This script requires automation permission for Notes app${NC}"
+echo -e "${YELLOW}  If prompted, please allow Terminal to control Notes${NC}"
+echo -e "${YELLOW}  Or go to: System Settings > Privacy & Security > Automation${NC}"
+echo ""
+
 # Create backup directory
 mkdir -p "$BACKUP_DIR"
 
@@ -25,68 +31,114 @@ mkdir -p "$BACKUP_DIR"
 echo "Exporting all notes as PDF files..."
 echo ""
 
-osascript <<EOF
+osascript <<'EOF'
 tell application "Notes"
-    set noteCount to 0
-    set totalNotes to count of notes
+    activate
+    delay 1
     
-    repeat with eachNote in notes
+    set noteCount to 0
+    set allNotes to every note
+    set totalNotes to count of allNotes
+    
+    repeat with eachNote in allNotes
         try
             set noteTitle to name of eachNote
             set noteBody to body of eachNote
             set noteCreated to creation date of eachNote
             
-            -- Sanitize filename (remove special characters)
-            set sanitizedTitle to do shell script "echo " & quoted form of noteTitle & " | sed 's/[^a-zA-Z0-9 ]/_/g' | sed 's/ /_/g' | cut -c 1-50"
+            -- Sanitize filename
+            set sanitizedTitle to my sanitizeFilename(noteTitle)
             
-            -- Create HTML file first
-            set htmlFile to "$BACKUP_DIR/" & sanitizedTitle & "_" & noteCount & ".html"
-            set pdfFile to "$BACKUP_DIR/" & sanitizedTitle & "_" & noteCount & ".pdf"
+            -- Create temp directory
+            set tempDir to (do shell script "echo $TMPDIR") & "notes_export/"
+            do shell script "mkdir -p " & quoted form of tempDir
             
-            -- Create HTML content with proper formatting
-            set htmlContent to "<!DOCTYPE html><html><head><meta charset='UTF-8'><style>body{font-family:Arial,sans-serif;margin:40px;line-height:1.6;}h1{color:#333;border-bottom:2px solid #333;padding-bottom:10px;}p{margin:10px 0;}.meta{color:#666;font-size:0.9em;margin-bottom:20px;}</style></head><body><h1>" & noteTitle & "</h1><div class='meta'>Created: " & noteCreated & "</div><div>" & noteBody & "</div></body></html>"
+            -- Create HTML file
+            set htmlFile to tempDir & sanitizedTitle & "_" & noteCount & ".html"
+            set pdfFile to (do shell script "echo $HOME") & "/Desktop/exported-notes/notes_pdf_" & (do shell script "date +%Y%m%d_%H%M%S") & "/" & sanitizedTitle & "_" & noteCount & ".pdf"
             
-            -- Write HTML file
-            do shell script "cat > " & quoted form of htmlFile & " << 'ENDOFHTML'" & return & htmlContent & return & "ENDOFHTML"
+            -- Ensure output directory exists
+            do shell script "mkdir -p " & quoted form of ((do shell script "echo $HOME") & "/Desktop/exported-notes/notes_pdf_" & (do shell script "date +%Y%m%d_%H%M%S"))
             
-            -- Convert HTML to PDF using built-in macOS tools
-            do shell script "cupsfilter " & quoted form of htmlFile & " > " & quoted form of pdfFile & " 2>/dev/null || textutil -convert html -output " & quoted form of htmlFile & " " & quoted form of htmlFile & " && cupsfilter " & quoted form of htmlFile & " > " & quoted form of pdfFile
+            -- Create HTML content
+            set htmlContent to "<!DOCTYPE html>
+<html>
+<head>
+    <meta charset='UTF-8'>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; margin: 40px; line-height: 1.6; }
+        h1 { color: #333; border-bottom: 2px solid #333; padding-bottom: 10px; }
+        .meta { color: #666; font-size: 0.9em; margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+    <h1>" & noteTitle & "</h1>
+    <div class='meta'>Created: " & noteCreated & "</div>
+    <div>" & noteBody & "</div>
+</body>
+</html>"
             
-            -- Remove temporary HTML file
-            do shell script "rm " & quoted form of htmlFile
+            -- Write HTML
+            set fileRef to open for access htmlFile with write permission
+            set eof fileRef to 0
+            write htmlContent to fileRef as «class utf8»
+            close access fileRef
+            
+            -- Convert to PDF using wkhtmltopdf or cupsfilter
+            try
+                do shell script "wkhtmltopdf " & quoted form of htmlFile & " " & quoted form of pdfFile & " 2>/dev/null"
+            on error
+                try
+                    do shell script "cupsfilter " & quoted form of htmlFile & " 2>/dev/null > " & quoted form of pdfFile
+                on error
+                    -- Fallback: use textutil
+                    do shell script "textutil -convert html " & quoted form of htmlFile & " && cupsfilter " & quoted form of htmlFile & " > " & quoted form of pdfFile & " 2>/dev/null"
+                end try
+            end try
+            
+            -- Clean up HTML
+            do shell script "rm -f " & quoted form of htmlFile
             
             set noteCount to noteCount + 1
             
-            -- Progress indicator
-            if noteCount mod 10 = 0 then
-                do shell script "echo 'Exported " & noteCount & " of " & totalNotes & " notes...'"
+            if noteCount mod 5 = 0 then
+                display notification "Exported " & noteCount & " of " & totalNotes & " notes" with title "Notes Export"
             end if
             
         on error errMsg
-            -- Skip notes that can't be exported
             log "Error exporting note: " & errMsg
         end try
     end repeat
     
+    display notification "Export complete! " & noteCount & " notes exported" with title "Notes Export"
     return noteCount
 end tell
+
+on sanitizeFilename(txt)
+    set txt to do shell script "echo " & quoted form of txt & " | sed 's/[^a-zA-Z0-9 ]/_/g' | sed 's/ /_/g' | cut -c 1-50"
+    return txt
+end sanitizeFilename
 EOF
 
 EXPORTED_COUNT=$?
 
 echo ""
-echo -e "${GREEN}✓ Exported $EXPORTED_COUNT notes as PDF files${NC}"
+echo -e "${GREEN}✓ Export process completed${NC}"
 echo ""
 
 # Summary
 echo -e "${GREEN}=== Export Complete ===${NC}"
 echo "Location: $BACKUP_DIR"
 echo ""
-echo "PDF files created:"
-ls -lh "$BACKUP_DIR" | grep ".pdf" | wc -l | xargs echo
-echo ""
 
-echo -e "${GREEN}Done! Your notes are saved as PDFs in:${NC}"
-echo "$BACKUP_DIR"
+if [ -d "$BACKUP_DIR" ]; then
+    PDF_COUNT=$(find "$BACKUP_DIR" -name "*.pdf" 2>/dev/null | wc -l | tr -d ' ')
+    echo "PDF files created: $PDF_COUNT"
+    echo ""
+    ls -lh "$BACKUP_DIR" 2>/dev/null | head -20
+fi
+
+echo ""
+echo -e "${GREEN}Done! Check your Desktop for the exported notes folder${NC}"
 
 # Made with Bob
