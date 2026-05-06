@@ -36,17 +36,15 @@ else
     echo "Trying alternative method..."
 fi
 
+# Create individual notes directory
+mkdir -p "$BACKUP_DIR/individual_notes"
+
 # Export using AppleScript (exports notes as text files)
 echo ""
 echo "Exporting individual notes as text files..."
 
 osascript <<EOF
 tell application "Notes"
-    set exportFolder to POSIX file "$BACKUP_DIR/individual_notes" as alias
-    
-    -- Create folder if it doesn't exist
-    do shell script "mkdir -p '$BACKUP_DIR/individual_notes'"
-    
     set noteCount to 0
     repeat with eachNote in notes
         try
@@ -54,22 +52,20 @@ tell application "Notes"
             set noteBody to body of eachNote
             set noteCreated to creation date of eachNote
             
-            -- Sanitize filename
-            set sanitizedTitle to do shell script "echo " & quoted form of noteTitle & " | sed 's/[^a-zA-Z0-9]/_/g' | cut -c 1-50"
+            -- Sanitize filename (remove special characters)
+            set sanitizedTitle to do shell script "echo " & quoted form of noteTitle & " | sed 's/[^a-zA-Z0-9 ]/_/g' | sed 's/ /_/g' | cut -c 1-50"
             
-            set fileName to "$BACKUP_DIR/individual_notes/" & sanitizedTitle & ".txt"
+            set fileName to "$BACKUP_DIR/individual_notes/" & sanitizedTitle & "_" & noteCount & ".txt"
             
             -- Write note content
-            set fileContent to "Title: " & noteTitle & "
-Created: " & noteCreated & "
----
-" & noteBody
+            set fileContent to "Title: " & noteTitle & return & "Created: " & noteCreated & return & "---" & return & noteBody
             
-            do shell script "echo " & quoted form of fileContent & " > " & quoted form of fileName
+            do shell script "cat > " & quoted form of fileName & " << 'ENDOFNOTE'" & return & fileContent & return & "ENDOFNOTE"
             
             set noteCount to noteCount + 1
         on error errMsg
             -- Skip notes that can't be exported
+            log "Error exporting note: " & errMsg
         end try
     end repeat
     
@@ -79,7 +75,7 @@ EOF
 
 EXPORTED_COUNT=$?
 
-echo -e "${GREEN}✓ Exported notes to text files${NC}"
+echo -e "${GREEN}✓ Exported $EXPORTED_COUNT notes to text files${NC}"
 echo ""
 
 # Summary
