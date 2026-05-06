@@ -1,12 +1,12 @@
 #!/bin/bash
 
-# Script to export all Apple Notes to a folder and optionally upload to Box
-# For macOS Tahoe 26.2
+# Script to export all Apple Notes as PDF files
+# For macOS
 
 # Configuration
 EXPORT_DIR="$HOME/Desktop/exported-notes"
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-BACKUP_DIR="$EXPORT_DIR/notes_backup_$TIMESTAMP"
+BACKUP_DIR="$EXPORT_DIR/notes_pdf_$TIMESTAMP"
 
 # Colors for output
 GREEN='\033[0;32m'
@@ -14,30 +14,22 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
-echo -e "${GREEN}=== Apple Notes Export Script ===${NC}"
+echo -e "${GREEN}=== Apple Notes PDF Export Script ===${NC}"
 echo "Export directory: $BACKUP_DIR"
 echo ""
 
 # Create backup directory
 mkdir -p "$BACKUP_DIR"
 
-# Note: Skipping database copy as it requires Full Disk Access permission
-# The AppleScript method below will export all notes content without special permissions
-echo -e "${YELLOW}ℹ Database backup skipped (requires Full Disk Access)${NC}"
-echo -e "${YELLOW}  To enable: System Settings > Privacy & Security > Full Disk Access > Add Terminal${NC}"
-echo "Proceeding with AppleScript export (no special permissions needed)..."
+# Export using AppleScript (exports notes as PDF files)
+echo "Exporting all notes as PDF files..."
 echo ""
-
-# Create individual notes directory
-mkdir -p "$BACKUP_DIR/individual_notes"
-
-# Export using AppleScript (exports notes as text files)
-echo ""
-echo "Exporting individual notes as text files..."
 
 osascript <<EOF
 tell application "Notes"
     set noteCount to 0
+    set totalNotes to count of notes
+    
     repeat with eachNote in notes
         try
             set noteTitle to name of eachNote
@@ -47,14 +39,29 @@ tell application "Notes"
             -- Sanitize filename (remove special characters)
             set sanitizedTitle to do shell script "echo " & quoted form of noteTitle & " | sed 's/[^a-zA-Z0-9 ]/_/g' | sed 's/ /_/g' | cut -c 1-50"
             
-            set fileName to "$BACKUP_DIR/individual_notes/" & sanitizedTitle & "_" & noteCount & ".txt"
+            -- Create HTML file first
+            set htmlFile to "$BACKUP_DIR/" & sanitizedTitle & "_" & noteCount & ".html"
+            set pdfFile to "$BACKUP_DIR/" & sanitizedTitle & "_" & noteCount & ".pdf"
             
-            -- Write note content
-            set fileContent to "Title: " & noteTitle & return & "Created: " & noteCreated & return & "---" & return & noteBody
+            -- Create HTML content with proper formatting
+            set htmlContent to "<!DOCTYPE html><html><head><meta charset='UTF-8'><style>body{font-family:Arial,sans-serif;margin:40px;line-height:1.6;}h1{color:#333;border-bottom:2px solid #333;padding-bottom:10px;}p{margin:10px 0;}.meta{color:#666;font-size:0.9em;margin-bottom:20px;}</style></head><body><h1>" & noteTitle & "</h1><div class='meta'>Created: " & noteCreated & "</div><div>" & noteBody & "</div></body></html>"
             
-            do shell script "cat > " & quoted form of fileName & " << 'ENDOFNOTE'" & return & fileContent & return & "ENDOFNOTE"
+            -- Write HTML file
+            do shell script "cat > " & quoted form of htmlFile & " << 'ENDOFHTML'" & return & htmlContent & return & "ENDOFHTML"
+            
+            -- Convert HTML to PDF using built-in macOS tools
+            do shell script "cupsfilter " & quoted form of htmlFile & " > " & quoted form of pdfFile & " 2>/dev/null || textutil -convert html -output " & quoted form of htmlFile & " " & quoted form of htmlFile & " && cupsfilter " & quoted form of htmlFile & " > " & quoted form of pdfFile
+            
+            -- Remove temporary HTML file
+            do shell script "rm " & quoted form of htmlFile
             
             set noteCount to noteCount + 1
+            
+            -- Progress indicator
+            if noteCount mod 10 = 0 then
+                do shell script "echo 'Exported " & noteCount & " of " & totalNotes & " notes...'"
+            end if
+            
         on error errMsg
             -- Skip notes that can't be exported
             log "Error exporting note: " & errMsg
@@ -67,40 +74,19 @@ EOF
 
 EXPORTED_COUNT=$?
 
-echo -e "${GREEN}✓ Exported $EXPORTED_COUNT notes to text files${NC}"
+echo ""
+echo -e "${GREEN}✓ Exported $EXPORTED_COUNT notes as PDF files${NC}"
 echo ""
 
 # Summary
 echo -e "${GREEN}=== Export Complete ===${NC}"
 echo "Location: $BACKUP_DIR"
 echo ""
-ls -lh "$BACKUP_DIR"
+echo "PDF files created:"
+ls -lh "$BACKUP_DIR" | grep ".pdf" | wc -l | xargs echo
 echo ""
 
-# Optional: Upload to Box using Box CLI
-read -p "Do you want to upload to Box? (y/n): " -n 1 -r
-echo
-if [[ $REPLY =~ ^[Yy]$ ]]; then
-    if command -v box &> /dev/null; then
-        echo "Uploading to Box..."
-        read -p "Enter Box folder ID (or press Enter to upload to root): " BOX_FOLDER_ID
-        
-        if [ -z "$BOX_FOLDER_ID" ]; then
-            box files:upload "$BACKUP_DIR" --parent-id 0
-        else
-            box files:upload "$BACKUP_DIR" --parent-id "$BOX_FOLDER_ID"
-        fi
-        
-        echo -e "${GREEN}✓ Upload complete${NC}"
-    else
-        echo -e "${RED}✗ Box CLI not installed${NC}"
-        echo "Install with: brew install box"
-        echo "Then run: box login"
-    fi
-fi
-
-echo ""
-echo -e "${GREEN}Done! Your notes are backed up to:${NC}"
+echo -e "${GREEN}Done! Your notes are saved as PDFs in:${NC}"
 echo "$BACKUP_DIR"
 
 # Made with Bob
